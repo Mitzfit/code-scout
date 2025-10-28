@@ -1,0 +1,9 @@
+{
+  "respectRobots": true,
+  "perDomainRateMs": 1500,
+  "maxPagesPerTask": 20,
+  "maxDepth": 2,
+  "allowedDomains": [],
+  "blockedDomains": ["accounts.google.com", "facebook.com"],
+  "maxBytes": 1200000
+}

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Code Scout UI</title>
+  <script src="https://unpkg.com/htmx.org@1.9.12"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-900">
+  <div class="max-w-6xl mx-auto p-6 space-y-6">
+    <header class="flex items-center justify-between">
+      <h1 class="text-2xl font-bold">Code Scout</h1>
+      <nav class="space-x-4">
+        <a class="text-blue-600 hover:underline" href="/docs">API Docs</a>
+        <a class="text-blue-600 hover:underline" href="/help">Help JSON</a>
+      </nav>
+    </header>
+
+    <section class="bg-white rounded-2xl p-4 shadow">
+      <label class="block text-sm mb-1">x-api-key</label>
+      <input id="apiKey" type="password" class="w-full border rounded px-3 py-2" placeholder="Enter APP_API_KEY" />
+      <p class="text-xs text-slate-500 mt-1">Stored only in this page memory.</p>
+    </section>
+
+    <section class="bg-white rounded-2xl p-4 shadow space-y-3">
+      <h2 class="font-semibold">Search Repositories</h2>
+      <form id="searchForm" class="grid sm:grid-cols-2 gap-3"
+        hx-post="/search" hx-trigger="submit" hx-target="#searchResults" hx-swap="innerHTML">
+        <input name="q" class="border rounded px-3 py-2 col-span-2" placeholder="e.g. vector database client" required />
+        <input name="languages[0]" class="border rounded px-3 py-2" placeholder="Language (optional)" />
+        <input name="min_stars" type="number" min="0" class="border rounded px-3 py-2" placeholder="Min stars (e.g. 100)" />
+        <label class="inline-flex items-center gap-2"><input type="checkbox" name="ai" checked> Use AI rerank</label>
+        <input name="limit" type="number" min="1" max="50" value="15" class="border rounded px-3 py-2" />
+        <button class="bg-blue-600 text-white rounded px-4 py-2 col-span-2">Search</button>
+      </form>
+      <div id="searchResults" class="divide-y"></div>
+    </section>
+
+    <section class="bg-white rounded-2xl p-4 shadow space-y-3">
+      <h2 class="font-semibold">Bots</h2>
+      <div class="flex gap-2 items-end">
+        <select id="botKind" class="border rounded px-3 py-2">
+          <option value="search">SearchBot</option>
+          <option value="crawl">CrawlBot</option>
+        </select>
+        <button id="createBot" class="bg-emerald-600 text-white rounded px-4 py-2">Create Bot</button>
+        <span id="botInfo" class="text-sm text-slate-600"></span>
+      </div>
+
+      <div id="taskArea" class="hidden space-y-2">
+        <h3 class="font-medium">Run Task</h3>
+        <textarea id="taskJson" class="w-full border rounded px-3 py-2" rows="5"
+          placeholder='{"goal":"best open source code review tools","limit":8,"preview":true}'></textarea>
+        <button id="runTask" class="bg-slate-800 text-white rounded px-4 py-2">Run</button>
+        <pre id="taskOut" class="bg-slate-100 p-3 rounded overflow-auto text-xs"></pre>
+      </div>
+    </section>
+
+    <section class="bg-white rounded-2xl p-4 shadow space-y-3">
+      <h2 class="font-semibold">Recent Sessions</h2>
+      <button id="loadSessions" class="bg-slate-800 text-white rounded px-4 py-2">Refresh</button>
+      <div id="sessions" class="overflow-auto text-sm"></div>
+    </section>
+  </div>
+
+  <script>
+    const addApiKey = (opts = {}) => {
+      const apiKey = document.getElementById('apiKey').value.trim();
+      opts.headers = Object.assign({}, opts.headers || {}, { 'x-api-key': apiKey, 'content-type': 'application/json' });
+      return opts;
+    };
+
+    document.body.addEventListener('htmx:configRequest', (e) => {
+      const apiKey = document.getElementById('apiKey').value.trim();
+      if (apiKey) e.detail.headers['x-api-key'] = apiKey;
+
+      if (e.target.id === 'searchForm') {
+        e.detail.headers['content-type'] = 'application/json';
+        const form = e.target;
+        const payload = {
+          q: form.querySelector('input[name="q"]').value,
+          languages: [],
+          min_stars: Number(form.querySelector('input[name="min_stars"]').value || 0),
+          limit: Number(form.querySelector('input[name="limit"]').value || 15),
+          ai: form.querySelector('input[name="ai"]').checked,
+          platforms: ['github']
+        };
+        const lang = form.querySelector('input[name="languages[0]"]').value.trim();
+        if (lang) payload.languages = [lang];
+        e.detail.parameters = {};
+        e.detail.fetchOpts = { method: 'POST', body: JSON.stringify(payload) };
+      }
+    });
+
+    document.body.addEventListener('htmx:afterOnLoad', (e) => {
+      if (e.target.id === 'searchResults') {
+        try {
+          const data = JSON.parse(e.detail.xhr.response);
+          const html = data.results.map(r => \`
+            <div class="py-3">
+              <a class="text-blue-600 font-medium hover:underline" href="\${r.url}" target="_blank">\${r.repo_full_name}</a>
+              <div class="text-xs text-slate-600">\${r.description || ''}</div>
+              <div class="text-xs mt-1">⭐ \${r.stars} · 🍴 \${r.forks} · \${r.language || ''}\${typeof r.score==='number' ? \` · score \${r.score.toFixed(3)}\`:''}</div>
+            </div>\`).join('') || '<div class="py-3 text-slate-500">No results</div>';
+          e.target.innerHTML = html;
+        } catch { e.target.innerHTML = '<div class="py-3 text-red-600">Failed to parse results.</div>'; }
+      }
+    });
+
+    let currentBot = null;
+    document.getElementById('createBot').onclick = async () => {
+      const body = { kind: document.getElementById('botKind').value };
+      const res = await fetch('/bots', addApiKey({ method: 'POST', body: JSON.stringify(body) }));
+      const data = await res.json();
+      currentBot = data.bot;
+      document.getElementById('botInfo').textContent = \`Bot: \${currentBot.id} (token saved for this page)\`;
+      document.getElementById('taskArea').classList.remove('hidden');
+    };
+
+    document.getElementById('runTask').onclick = async () => {
+      if (!currentBot) return;
+      const token = currentBot.token;
+      const res = await fetch(\`/bots/\${currentBot.id}/tasks\`, addApiKey({
+        method: 'POST',
+        headers: { 'x-bot-token': token, 'content-type': 'application/json', 'x-api-key': document.getElementById('apiKey').value.trim() },
+        body: document.getElementById('taskJson').value
+      }));
+      document.getElementById('taskOut').textContent = JSON.stringify(await res.json(), null, 2);
+    };
+
+    document.getElementById('loadSessions').onclick = async () => {
+      const res = await fetch('/sessions', addApiKey({ method: 'GET' }));
+      const data = await res.json();
+      const rows = (data.sessions || []).map(s =>
+        \`<tr><td class="px-2 py-1">\${s.ts}</td><td class="px-2 py-1">\${s.ip||''}</td><td class="px-2 py-1">\${s.method}</td><td class="px-2 py-1">\${s.path}</td><td class="px-2 py-1">\${s.status}</td><td class="px-2 py-1">\${s.duration_ms.toFixed(1)}ms</td></tr>\`
+      ).join('');
+      document.getElementById('sessions').innerHTML =
+        \`<table class="min-w-full text-xs"><thead><tr class="text-left bg-slate-100">
+          <th class="px-2 py-1">Time</th><th class="px-2 py-1">IP</th><th class="px-2 py-1">Method</th>
+          <th class="px-2 py-1">Path</th><th class="px-2 py-1">Status</th><th class="px-2 py-1">Latency</th></tr></thead>
+          <tbody>\${rows}</tbody></table>\`;
+    };
+  </script>
+</body>
+</html>

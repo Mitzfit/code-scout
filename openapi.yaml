@@ -1,0 +1,162 @@
+openapi: 3.0.3
+info:
+  title: Code Scout API
+  version: "1.1.0"
+  description: AI-powered code search with bots, UI, and crawling.
+servers:
+  - url: http://localhost:8080
+components:
+  securitySchemes:
+    ApiKeyHeader:
+      type: apiKey
+      in: header
+      name: x-api-key
+    BotTokenHeader:
+      type: apiKey
+      in: header
+      name: x-bot-token
+security:
+  - ApiKeyHeader: []
+paths:
+  /health:
+    get:
+      summary: Health check
+      responses:
+        "200": { description: OK }
+  /help:
+    get:
+      summary: Help index
+      responses:
+        "200": { description: Help JSON }
+  /search:
+    post:
+      summary: Search repositories
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SearchBody"
+      responses:
+        "200": { description: Search results }
+  /crawl:
+    post:
+      summary: Crawl/index a repository page
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CrawlBody"
+      responses:
+        "200": { description: Crawl completed or indexed }
+  /sessions:
+    get:
+      summary: Recent sessions
+      responses: { "200": { description: List of session logs } }
+  /bots:
+    post:
+      summary: Create a bot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateBotBody"
+      responses:
+        "201": { description: Bot created }
+  /bots/templates:
+    get:
+      summary: List bot templates
+      responses: { "200": { description: Templates } }
+  /bots/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      summary: Get bot info
+      security:
+        - ApiKeyHeader: []
+        - BotTokenHeader: []
+      responses: { "200": { description: Bot info } }
+  /bots/{id}/tasks:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      summary: Run a bot task
+      security:
+        - ApiKeyHeader: []
+        - BotTokenHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/SearchTask"
+                - $ref: "#/components/schemas/CrawlTask"
+      responses:
+        "202": { description: Task accepted }
+  /bots/{id}/report:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      summary: Download bot report
+      security:
+        - ApiKeyHeader: []
+        - BotTokenHeader: []
+      responses: { "200": { description: Bot report } }
+components:
+  schemas:
+    SearchBody:
+      type: object
+      properties:
+        q: { type: string }
+        platforms:
+          type: array
+          items: { type: string, enum: [github, gitlab, bitbucket] }
+        languages: { type: array, items: { type: string } }
+        min_stars: { type: integer, minimum: 0 }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        ai: { type: boolean }
+      required: [q]
+    CrawlBody:
+      type: object
+      properties:
+        repo_url: { type: string, format: uri }
+        platform: { type: string, enum: [github, gitlab, bitbucket] }
+        use_scraper: { type: boolean }
+      required: [repo_url, platform]
+    CreateBotBody:
+      type: object
+      properties:
+        kind: { type: string, enum: [search, crawl] }
+        config:
+          type: object
+          properties:
+            allowedDomains: { type: array, items: { type: string } }
+            maxPages: { type: integer }
+            maxDepth: { type: integer }
+      required: [kind]
+    SearchTask:
+      type: object
+      properties:
+        goal: { type: string }
+        limit: { type: integer }
+        preview: { type: boolean }
+      required: [goal]
+    CrawlTask:
+      type: object
+      properties:
+        seeds: { type: array, items: { type: string } }
+        maxPages: { type: integer }
+        maxDepth: { type: integer }
+      required: [seeds]
